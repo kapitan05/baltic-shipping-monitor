@@ -1,0 +1,28 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "features": {
+        "*": {
+          "mmsi": "[&1].mmsi",
+          "geometry": {
+            "coordinates": {
+              "0": "[&3].lon",
+              "1": "[&3].lat"
+            }
+          },
+          "properties": {
+            "sog": "[&2].sog",
+            "cog": "[&2].cog",
+            "heading": "[&2].heading",
+            "rot": "[&2].rot",
+            "navStat": "[&2].nav_stat",
+            "posAcc": "[&2].pos_acc",
+            "raim": "[&2].raim",
+            "timestampExternal": "[&2].ts_external_ms"
+          }
+        }
+      }
+    }
+  }
+]

@@ -1,0 +1,18 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "*": {
+        "mmsi": "[&1].mmsi",
+        "name": "[&1].name",
+        "imo": "[&1].imo",
+        "callSign": "[&1].call_sign",
+        "shipType": "[&1].ship_type",
+        "destination": "[&1].destination",
+        "eta": "[&1].eta",
+        "draught": "[&1].draught",
+        "timestamp": "[&1].updated_ts_ms"
+      }
+    }
+  }
+]
