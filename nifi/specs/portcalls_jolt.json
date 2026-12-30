@@ -1,0 +1,28 @@
+[
+  {
+    "operation": "shift",
+    "spec": {
+      "portCalls": {
+        "*": {
+          "portCallId": "[&1].port_call_id",
+          "mmsi": "[&1].mmsi",
+          "imoLloyds": "[&1].imo",
+          "vesselName": "[&1].vessel_name",
+          "vesselTypeCode": "[&1].vessel_type_code",
+          "portToVisit": "[&1].port_to_visit",
+          "prevPort": "[&1].prev_port",
+          "nextPort": "[&1].next_port",
+          "portAreaDetails": {
+            "0": {
+              "berthName": "[&3].berth_name",
+              "eta": "[&3].eta_utc",
+              "ata": "[&3].ata_utc",
+              "etd": "[&3].etd_utc",
+              "atd": "[&3].atd_utc"
+            }
+          }
+        }
+      }
+    }
+  }
+]
