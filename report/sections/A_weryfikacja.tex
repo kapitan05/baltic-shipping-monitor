@@ -1,0 +1,31 @@
+\section{Weryfikacja dostępności źródeł}
+\label{app:weryfikacja}
+
+Dostępność źródeł zweryfikowano pierwotnie 17.11.2026 oraz ponownie \textbf{30.12.2026} skryptami
+\nolinkurl{scripts/check_sources.sh} oraz \nolinkurl{scripts/test_aisstream.py}.
+Ponowna weryfikacja potwierdziła pełną dostępność wszystkich czterech źródeł podstawowych
+(\texttt{HTTP 200}) oraz wykazała brak rekordu DNS dla serwisu \texttt{stream.aisstream.io} (S4),
+co uzasadniło wyłączenie S4 z~zakresu podstawowego.
+
+\begin{table}[H]
+\centering
+\footnotesize
+\caption{Wyniki ponownej weryfikacji źródeł (30.12.2026)}
+\label{tab:weryfikacja}
+\begin{tabularx}{\textwidth}{@{}l L{5.4cm} c Y@{}}
+\toprule
+ID & Endpoint & Status & Wynik (30.12.2026) \\
+\midrule
+S1 & \nolinkurl{meri.digitraffic.fi/api/ais/v1/locations} & 200 & 827 statków (340\,KB); 418 na Zatoce Fińskiej; 150 w~ruchu \\
+S1 & \nolinkurl{meri.digitraffic.fi/api/ais/v1/vessels} & 200 & 762 rekordy metadanych statków (244\,KB) \\
+S2 & \nolinkurl{.../api/port-call/v1/port-calls?date=2026-12-29} & 200 & 105 zawinięć (320\,KB); historia dostępna \\
+W1 & \nolinkurl{api.open-meteo.com/v1/forecast} & 200 & wiatr, porywy, kierunek, opad, deszcz, śnieg, widzialność \\
+W1 & \nolinkurl{archive-api.open-meteo.com/v1/archive} & 200 & rok 2025: 8\,760 godzin dla punktu (256\,KB) \\
+W1 & \nolinkurl{marine-api.open-meteo.com/v1/marine} & 200 & wysokość fali, fala wiatrowa, martwa fala (bieżące i~historia) \\
+R1 & \nolinkurl{data.opensanctions.org/datasets/latest/maritime/} & 200 & 24\,256 wierszy, 21\,297 statków (5{,}1\,MB) \\
+\midrule
+S3 & \nolinkurl{.../api/winter-navigation/v2/locations} & 200 & 128\,KB -- przeniesione do rozszerzeń opcjonalnych \\
+S4 & \nolinkurl{wss://stream.aisstream.io/v0/stream} & \textbf{DNS fail} & brak rekordu A w~DNS (1.1.1.1 / 8.8.8.8) -- usunięte z~rdzenia \\
+\bottomrule
+\end{tabularx}
+\end{table}

@@ -1,0 +1,156 @@
+\section{Dane}
+\label{sec:dane}
+
+Projekt wykorzystuje cztery źródła podstawowe (S1, S2, W1, R1) oraz dwa opcjonalne (S4, S3).
+Wszystkie źródła podstawowe są publiczne, bezpłatne i~nie wymagają klucza API.
+Po ponownej weryfikacji w~dniu 30.12.2026 (Dodatek~\ref{app:weryfikacja}) wszystkie cztery źródła
+podstawowe odpowiedziały kodem \texttt{HTTP 200}, natomiast uzupełniające źródło WebSocket S4
+(\texttt{stream.aisstream.io}) nie rozwiązywało się w~DNS -- dlatego nie wchodzi w~skład ścieżki
+krytycznej projektu.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Podsumowanie źródeł danych (pomiary z~30.12.2026)}
+\label{tab:zrodla}
+\begin{tabularx}{\textwidth}{@{}l L{3.0cm} L{2.0cm} L{2.5cm} Y@{}}
+\toprule
+ID & Źródło & Typ, format & Odświeżanie & Wolumen \\
+\midrule
+S1 & Digitraffic AIS (pozycje i~dane statków) & REST, GeoJSON/JSON & co 60\,s (pozycje), co 1\,h (dane statków) &
+  827 statków w~zasięgu, 418 na Zatoce Fińskiej, 150 w~ruchu; 762 rekordy metadanych (pomiar); szac.\ 0{,}2--0{,}6\,mln pozycji/dobę \\
+S2 & Digitraffic -- zawinięcia do portów & REST, JSON & co 1\,h (NiFi) + jednorazowy backfill (Python) &
+  105 zawinięć 29.12.2026 (pomiar); 3--6 mies.\ historii: szac.\ 30--60\,tys.\ rekordów \\
+W1 & Open-Meteo (prognoza, archiwum, fale) & REST, JSON & co 1\,h (NiFi) + jednorazowy backfill (Python) &
+  8 punktów Zatoki Fińskiej $\times$ 24\,h = 192 wiersze/dobę; archiwum 1 rok: 70\,tys.\ wierszy \\
+R1 & OpenSanctions -- zbiór \emph{maritime} & plik CSV & raz na dobę (NiFi) &
+  24\,256 rekordów, w~tym 21\,297 statków; 5{,}1\,MB (pomiar) \\
+\midrule
+S4 & \emph{Opcjonalne:} aisstream.io (Gdańsk) & WebSocket, JSON & wyłączone z~rdzenia &
+  brak rekordu DNS 30.12.2026; opcjonalny dodatek, jeśli serwis wróci \\
+S3 & \emph{Opcjonalne:} Digitraffic (lód) & REST, GeoJSON & wyłączone z~rdzenia &
+  128\,KB (HTTP 200); opcjonalne rozszerzenie \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------
+\subsection{S1: Digitraffic Marine -- pozycje i~dane statków (AIS)}
+\textbf{Dostawca:} Fintraffic, serwis Digitraffic, licencja CC~BY~4.0.
+\textbf{Dostęp:} \nolinkurl{https://meri.digitraffic.fi/api/ais/v1/locations} (ostatnie pozycje)
+oraz \nolinkurl{/api/ais/v1/vessels} (metadane statków); bez klucza, wymagany nagłówek
+\texttt{Digitraffic-User}.
+
+\textbf{Atrybuty pozycji:} \texttt{mmsi}, \texttt{lon}, \texttt{lat}, \texttt{sog} (węzły),
+\texttt{cog}, \texttt{heading}, \texttt{rot}, \texttt{navStat}, \texttt{posAcc}, \texttt{raim},
+\texttt{timestampExternal} (ms).
+\textbf{Atrybuty statku:} \texttt{mmsi}, \texttt{name}, \texttt{imo}, \texttt{callSign},
+\texttt{shipType}, \texttt{destination}, \texttt{eta}, \texttt{draught}, wymiary.
+
+\textbf{Wolumen (pomiar 30.12.2026):} 827 statków w~odpowiedzi (340\,KB), w~tym 418 na Zatoce
+Fińskiej (59--61\,N, 22--30{,}5\,E) i~150 w~ruchu; 762 rekordy w~\texttt{/vessels} (244\,KB).
+API zwraca wyłącznie ostatnią pozycję -- historię torów budujemy, odpytując endpoint co 60\,s.
+
+\begin{lstlisting}[caption={Przykładowy rekord pozycji (S1)}]
+{"mmsi": 255806299, "geometry": {"type": "Point", "coordinates": [21.19583, 61.583817]},
+ "properties": {"sog": 0.0, "cog": 225.0, "navStat": 1, "rot": 4, "heading": 26,
+                "posAcc": false, "raim": false, "timestampExternal": 1794906703523}}
+\end{lstlisting}
+
+\textbf{Strategia pozyskiwania i~deduplikacji (poprawka techniczna):}
+Procesor \texttt{QueryRecord} w~NiFi jest bezstanowy w~obrębie pojedynczego FlowFile, więc nie
+może porównywać stanu z~poprzednim odpytaniem sprzed 60\,s. W~związku z~tym NiFi spłaszcza
+GeoJSON (\texttt{JoltTransformJSON}), wykonuje \textbf{bezstanowe filtrowanie} w~\texttt{QueryRecord}
+(obszar Zatoki Fińskiej \texttt{lat BETWEEN 59 AND 61 AND lon BETWEEN 22 AND 30.5}, odrzucenie
+rekordów bez współrzędnych lub z~przestarzałym \texttt{timestampExternal}), dodaje znacznik czasu
+pobrania (\texttt{UpdateRecord}) i~publikuje do topiku \texttt{ais.position.v1} (klucz \texttt{mmsi}).
+\textbf{Dokładną deduplikację} po parze \texttt{(mmsi, timestampExternal)} wykonuje Spark
+Structured Streaming (\texttt{dropDuplicatesWithinWatermark}) oraz warstwa wsadowa \emph{silver}.
+Dane statków trafiają co godzinę do kompaktowanego topiku \texttt{ais.vessel.v1} i~tabeli
+\texttt{dim\_vessel} (najnowszy stan per \texttt{mmsi} z~historią ostatnich atrybutów).
+
+% ------------------------------------------------------------
+\subsection{S2: Digitraffic Marine -- zawinięcia do portów}
+\textbf{Dostawca:} Fintraffic (system Portnet), licencja CC~BY~4.0.
+\textbf{Dostęp:} \nolinkurl{/api/port-call/v1/port-calls?date=YYYY-MM-DD}; bez klucza.
+Źródło dostarcza oficjalnych czasów przybycia i~wyjścia (\texttt{eta}, \texttt{ata},
+\texttt{etd}, \texttt{atd}) dla nabrzeży (\texttt{portAreaDetails}), umożliwiając rzetelną
+analizę UC1 na danych z~wielu miesięcy już od pierwszego uruchomienia.
+
+\textbf{Wolumen (pomiar 30.12.2026):} 105 zawinięć w~dniu 29.12.2026 (320\,KB); 3--6 miesięcy
+historii daje ok.\ 30--60\,tys.\ rekordów nabrzeżowych.
+
+\begin{lstlisting}[caption={Przykładowy rekord zawinięcia (S2, skrócony)}]
+{"portCallId": 3327293, "mmsi": 246878000, "imoLloyds": 9617698,
+ "vesselName": "Coral Energy", "vesselTypeCode": 82,
+ "portToVisit": "FIPOR", "prevPort": "NOFRK", "nextPort": "LTKLJ",
+ "portAreaDetails": [{"berthName": "KEMIKAALILAITURI 30",
+   "eta": "2026-01-29T09:00:00Z", "ata": "2026-01-29T08:30:00Z",
+   "etd": "2026-01-29T21:30:00Z", "atd": "2026-01-29T21:30:00Z"}]}
+\end{lstlisting}
+
+\textbf{Strategia składowania:} NiFi pobiera przyrostowo bieżące zawinięcia co 1\,h
+(\texttt{ingest-portcalls} $\rightarrow$ \texttt{port.calls.v1}), natomiast jednorazowy import
+historii (3--6 miesięcy wstecz) realizuje idempotentny skrypt Python
+\texttt{scripts/backfill\_history.py} zapisujący pliki Parquet bezpośrednio do HDFS \emph{bronze},
+co eliminuje kruche pętle datowe w~NiFi.
+
+% ------------------------------------------------------------
+\subsection{W1: Open-Meteo -- pogoda (prognoza, archiwum, dane morskie)}
+\textbf{Dostawca:} Open-Meteo.com (ECMWF / ERA5), licencja CC~BY~4.0, bez klucza.
+\textbf{Dostęp:} \nolinkurl{api.open-meteo.com/v1/forecast} (bieżące warunki),
+\nolinkurl{archive-api.open-meteo.com/v1/archive} (historia atmosferyczna) oraz
+\nolinkurl{marine-api.open-meteo.com/v1/marine} (bieżące i~historyczne fale przez parametry
+\texttt{start\_date}/\texttt{end\_date}, ponieważ \texttt{archive-api} nie udostępnia zmiennych
+falowych).
+
+\textbf{Atrybuty godzinowe:} \texttt{wind\_speed\_10m}, \texttt{wind\_gusts\_10m},
+\texttt{wind\_direction\_10m}, \texttt{precipitation}, \texttt{rain}, \texttt{snowfall},
+\texttt{visibility}, \texttt{wave\_height}, \texttt{wind\_wave\_height}, \texttt{swell\_wave\_height}.
+
+\textbf{Punkty pomiarowe (uproszczenie siatki):} zamiast 25 punktów zastosowano \textbf{8 kluczowych
+punktów Zatoki Fińskiej} (4 główne porty: Helsinki, Kotka, Hamina, Porvoo/Sköldvik oraz 4 punkty
+wzdłuż głównego szlaku żeglugowego Zatoki Fińskiej). Zmniejsza to liczbę zapytań API ponad
+trzykrotnie i~chroni przed limitami Open-Meteo bez utraty jakości analizy.
+
+\textbf{Strategia składowania:} NiFi (\texttt{ingest-weather}) odpytuje co godzinę 8 punktów,
+zamienia kolumnowy JSON na pojedyncze rekordy (\texttt{point\_id}, godzina, zmienne)
+i~publikuje do topiku \texttt{weather.hourly.v1}. Jednorazowy backfill historyczny (pogoda
++ fale dla 8 punktów) wykonuje \texttt{scripts/backfill\_history.py} z~ograniczeniem tempa
+zapytań bezpośrednio do HDFS \emph{bronze}.
+
+% ------------------------------------------------------------
+\subsection{R1: OpenSanctions -- statki objęte sankcjami}
+\textbf{Dostawca:} OpenSanctions (\emph{Maritime-related sanctions}), licencja CC~BY-NC~4.0.
+\textbf{Dostęp:} \nolinkurl{data.opensanctions.org/datasets/latest/maritime/maritime.csv} (5{,}1\,MB,
+aktualizacja codzienna).
+
+\textbf{Wolumen (pomiar 30.12.2026):} 24\,256 wierszy, w~tym 21\,297 statków (\texttt{type=VESSEL}).
+\textbf{Strategia składowania:} NiFi (\texttt{load-reference}) raz dziennie pobiera CSV,
+w~\texttt{QueryRecord} filtruje \texttt{type = 'VESSEL'} i~normalizuje numer IMO (usunięcie
+prefiksu \texttt{IMO}), konwertuje dane do formatu Parquet (\texttt{ParquetRecordSetWriter})
+i~zapisuje w~HDFS \texttt{/lake/reference/sanctions/} dla tabeli zewnętrznej Hive
+\texttt{dim\_sanctioned\_vessel}. Jest to przejrzysta demonstracja transformacji i~konwersji
+CSV $\rightarrow$ Parquet w~NiFi.
+
+% ------------------------------------------------------------
+\subsection{Strategia odświeżania i~retencji}
+\label{sec:retencja}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Warstwy danych i~polityka retencji (budżet pod 13\,GB wolnego dysku VM)}
+\label{tab:retencja}
+\begin{tabularx}{\textwidth}{@{}L{2.6cm} L{3.6cm} L{2.6cm} Y@{}}
+\toprule
+Warstwa & Zawartość & Retencja & Szac.\ rozmiar \\
+\midrule
+Kafka & 4 topiki danych + DLQ & 24--48\,h, zstd, limit bajtów & 0{,}2--0{,}8\,GB \\
+HDFS \emph{bronze} & surowe pozycje, port calls, pogoda (Parquet) & 14 dni (AIS), backfill (S2/W1) & 0{,}4--1{,}0\,GB \\
+Hive \emph{silver} & pozycje 1/min, zawinięcia, pogoda, \texttt{dim\_vessel} & cały projekt & 0{,}5--1{,}5\,GB \\
+Hive \emph{gold} & widoki UC1, UC2, UC4, D1, \texttt{shadow\_fleet} & bezterminowo & $<$\,50\,MB \\
+HBase & \texttt{vessel\_state}, \texttt{vessel\_track} (TTL 7\,d), \texttt{weather\_now}, \texttt{port\_delay\_daily}, \texttt{events} & TTL / nadpisywanie & 0{,}1--0{,}4\,GB \\
+\bottomrule
+\end{tabularx}
+\end{table}

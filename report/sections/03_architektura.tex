@@ -1,0 +1,221 @@
+\section{Stos architektoniczny}
+\label{sec:architektura}
+
+System realizuje architekturę \textbf{Lambda} (Rys.~\ref{fig:architektura}). Strumieniowe
+i~cykliczne dane trafiają przez Apache NiFi do bufora Apache Kafka, skąd obsługują je dwie
+ścieżki: \emph{speed layer} (Spark Structured Streaming) utrzymuje bieżący stan statków
+i~alerty sztormowe w~HBase oraz odkłada surowe pakiety w~HDFS \emph{bronze}, natomiast
+\emph{batch layer} (HDFS + Spark + Hive) przelicza oczyszczone tabele \emph{silver} i~widoki
+analityczne \emph{gold}, a~wybrane widoki udostępnia w~\emph{serving layer} (HBase).
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{\input{figures/architektura}}
+\caption{Architektura systemu (Lambda). Linie przerywane: jednorazowy backfill historyczny (Python)
+oraz codzienne dane referencyjne R1 zapisywane przez NiFi bezpośrednio do HDFS w~formacie Parquet.}
+\label{fig:architektura}
+\end{figure}
+
+\subsection{Wykorzystane technologie}
+\begin{table}[H]
+\centering
+\small
+\caption{Technologie i~uzasadnienie wyboru}
+\label{tab:technologie}
+\begin{tabularx}{\textwidth}{@{}L{3.0cm} L{2.6cm} Y@{}}
+\toprule
+Technologia (wersja na VM) & Rola & Uzasadnienie \\
+\midrule
+Apache NiFi 1.28 & pozyskiwanie i~transformacja & wizualne przepływy z~wbudowanym ponawianiem i~\emph{dead letter},
+  procesory rekordowe (Jolt, QueryRecord, ConvertRecord); otwarte REST API (\texttt{:9443/nifi-api}) pozwala
+  wdrażać i~wersjonować przepływy skryptowo \\
+Apache Kafka 3.9 (KRaft) & bufor zdarzeń & rozdziela tempo pozyskiwania od przetwarzania, buforuje dane
+  przy restarcie konsumenta Spark, umożliwia ponowne odtworzenie ostatnich godzin \\
+Spark 3.5 Structured Streaming & speed layer & mikro-paczki co 60\,s (zgodnie z~interwałem S1), wspólny kod
+  normalizacji z~częścią wsadową \\
+HDFS 3.4 & batch layer, \emph{bronze} & niezmienny zapis surowych danych w~Parquet, partycjonowanie po \texttt{dt} \\
+Spark 3.5 (batch) & \emph{silver}, \emph{gold}, D1 & złączenia czasowe i~przestrzenne, agregacje UC1/UC2/UC4,
+  wykrywanie przerw AIS (D1) i~łączenie z~R1 \\
+Apache Hive 4.1 & katalog SQL (\emph{silver}/\emph{gold}) & tabele \texttt{EXTERNAL} nad plikami Parquet zapisanymi
+  przez Sparka (bez konfliktu wersji metastore Spark 3.5 $\leftrightarrow$ Hive 4.1), zapytania w~Beeline \\
+Apache HBase 2.6 & serving layer & odczyt po kluczu w~milisekundach przez Thrift (\texttt{:9090}) i~HappyBase:
+  stan bieżący statku, ostatni tor, widoki dzienne portów i~zdarzeń \\
+Python 3.12 & PySpark, backfill, skrypty, Streamlit & jeden język dla logiki, testów jednostkowych (\texttt{pytest}),
+  skryptu wdrożenia NiFi i~dashboardu \\
+Git (GitHub) & wersjonowanie i~PR & podział prac w~małych Pull Requestach, eksport przepływów NiFi jako JSON \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------
+\subsection{Przepływ danych (NiFi, Kafka)}
+\label{sec:przeplyw}
+Pozyskiwanie cykliczne realizują cztery grupy procesów NiFi (zarządzane parametrami
+\emph{Parameter Context}, wdrażane skryptem \texttt{scripts/deploy\_nifi.py} i~eksportowane jako
+\emph{flow definition} JSON w~katalogu \texttt{nifi/}):
+\begin{itemize}
+  \item \texttt{ingest-ais} (co 60\,s pozycje, co 1\,h metadane statków): S1 \texttt{/locations}
+        $\rightarrow$ \texttt{JoltTransformJSON} $\rightarrow$ bezstanowy \texttt{QueryRecord}
+        (bbox Zatoki Fińskiej + filtr świeżości) $\rightarrow$ \texttt{UpdateRecord}
+        $\rightarrow$ \texttt{PublishKafkaRecord\_2\_6} (\texttt{ais.position.v1});
+        równolegle S1 \texttt{/vessels} $\rightarrow$ \texttt{ais.vessel.v1};
+  \item \texttt{ingest-portcalls} (co 1\,h): S2 bieżące zawinięcia $\rightarrow$ \texttt{port.calls.v1};
+  \item \texttt{ingest-weather} (co 1\,h dla 8 punktów): W1 forecast + marine $\rightarrow$
+        transformacja do rekordów \texttt{(point\_id, time\_utc, ...)} $\rightarrow$ \texttt{weather.hourly.v1};
+  \item \texttt{load-reference} (raz na dobę): R1 OpenSanctions CSV $\rightarrow$
+        \texttt{QueryRecord} (filtr \texttt{VESSEL}, usunięcie prefiksu \texttt{IMO}) $\rightarrow$
+        zapis jako Parquet (\texttt{PutHDFS} do \texttt{/lake/reference/sanctions/}).
+\end{itemize}
+Błędy HTTP i~błędy zapisu w~każdej grupie przechodzą przez \texttt{RetryFlowFile} (3 próby, kara
+30\,s), a~po wyczerpaniu prób trafiają do \texttt{/lake/deadletter/<źródło>/} (Rys.~\ref{fig:nifi}).
+Jednorazowy import historyczny S2 i~W1 (3--6 miesięcy) wykonuje skrypt Python
+\texttt{scripts/backfill\_history.py}.
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{\input{figures/przeplyw_nifi}}
+\caption{Grupa procesów NiFi \texttt{ingest-ais} (bezstanowy filtr w~QueryRecord, dokładna deduplikacja w~Sparku)}
+\label{fig:nifi}
+\end{figure}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Topiki Kafka (zakres podstawowy)}
+\label{tab:topiki}
+\begin{tabularx}{\textwidth}{@{}L{3.5cm} L{2.0cm} c L{2.8cm} Y@{}}
+\toprule
+Topik & Klucz & Partycje & Retencja & Konsumenci \\
+\midrule
+\texttt{ais.position.v1} & \texttt{mmsi} & 6 & 48\,h, zstd & Spark Streaming (\emph{bronze}, HBase) \\
+\texttt{ais.vessel.v1} & \texttt{mmsi} & 3 & kompaktowany & Spark Batch (\texttt{dim\_vessel}) \\
+\texttt{port.calls.v1} & \texttt{portCallId} & 3 & kompaktowany & Spark Batch (\texttt{port\_calls}) \\
+\texttt{weather.hourly.v1} & \texttt{point\_id} & 1 & 48\,h, zstd & Spark Streaming (\texttt{weather\_now}), Batch \\
+\texttt{dlq.ingest.v1} & źródło & 1 & 7 dni & analiza rekordów odrzuconych \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------
+\subsection{Składowanie}
+\label{sec:skladowanie}
+
+\paragraph{HDFS i~Hive (medallion: bronze, silver, gold).}
+Układ katalogów w~HDFS (uprawnienia \texttt{777} dla katalogów zapisywanych przez NiFi):
+\begin{lstlisting}
+/lake/bronze/ais/dt=YYYY-MM-DD/                       (14 dni, Parquet)
+/lake/bronze/vessels/dt=YYYY-MM-DD/
+/lake/bronze/portcalls/dt=YYYY-MM-DD/                 (live + backfill)
+/lake/bronze/weather/dt=YYYY-MM-DD/                   (live + backfill)
+/lake/reference/sanctions/                            (OpenSanctions Parquet)
+/lake/silver/{positions, port_calls, weather_hourly, dim_vessel}/
+/lake/gold/{arrival_delay_weather, speed_vs_weather, traffic_storm,
+            dark_events, shadow_fleet_profile}/
+/lake/deadletter/<źródło>/
+\end{lstlisting}
+Spark zapisuje wyniki bezpośrednio jako Parquet w~HDFS, a~Hive 4.1 udostępnia je przez
+zewnętrzne tabele (\texttt{CREATE EXTERNAL TABLE ... STORED AS PARQUET LOCATION ...})
+definiowane w~\texttt{sql/hive\_tables.hql} i~odpytywane z~Beeline. Takie rozdzielenie omija
+problemy kompatybilności klienta metastore między Spark 3.5 a~Hive 4.1.
+
+\paragraph{HBase (serving layer).}
+Klucze wierszy zaprojektowano bezpośrednio pod zapytania losowe z~dashboardu oraz warstwy wsadowej
+(Tab.~\ref{tab:hbase}).
+\begin{table}[H]
+\centering
+\small
+\caption{Tabele HBase}
+\label{tab:hbase}
+\begin{tabularx}{\textwidth}{@{}L{2.8cm} L{3.4cm} L{2.0cm} Y@{}}
+\toprule
+Tabela & Klucz wiersza & Rodziny & Zapytanie / uzasadnienie \\
+\midrule
+\texttt{vessel\_state} & odwrócony \texttt{mmsi} & \texttt{s}, \texttt{w} & bieżący stan statku, najbliższa pogoda i~flaga sztormu (UC5); odwrócenie zapobiega hot-spottingowi \\
+\texttt{vessel\_track} & \texttt{rev\_mmsi\#(MAX-ts)} & \texttt{p} (TTL 7\,d) & ostatnie $N$ pozycji statku: pojedynczy skan prefiksu, najnowsze pierwsze \\
+\texttt{weather\_now} & \texttt{point\_id} & \texttt{w} & najnowsze warunki w~8 punktach Zatoki Fińskiej \\
+\texttt{port\_delay\_daily} & \texttt{locode\#yyyymmdd} & \texttt{d} & widok wsadowy UC1: dzienne opóźnienia i~pogoda w~porcie \\
+\texttt{events} & \texttt{typ\#yyyymmdd\#mmsi} & \texttt{e} & zdarzenia D1 (i~opcjonalnie D2) w~zakresie dat \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ------------------------------------------------------------
+\subsection{Warstwa analityczna}
+\label{sec:analityka}
+
+\paragraph{Speed layer (Spark Structured Streaming).}
+Jedna lekka aplikacja (\texttt{--master local[2] --driver-memory 1g}, interwał mikro-paczek
+\textbf{60\,s} zgodny z~odpytywaniem S1, checkpoint w~HDFS, pakiet
+\texttt{spark-sql-kafka-0-10\_2.12:3.5.6}). W~\texttt{foreachBatch}: normalizacja JSON,
+deduplikacja po \texttt{(mmsi, timestampExternal)}, dopisanie do HDFS \emph{bronze} oraz zapis
+do HBase (\texttt{vessel\_state}, \texttt{vessel\_track}). Wyznaczenie flagi ekspozycji na sztorm
+(UC5: porywy $>20$\,m/s lub fala $>3$\,m) wykorzystuje lekki cache 8 wierszy z~\texttt{weather\_now}
+odświeżany w~pamięci co 15\,min zamiast kosztownego złączenia stream--stream.
+
+\paragraph{Batch layer (Spark).}
+Idempotentne skrypty PySpark (\texttt{--date} lub zakres dat, \texttt{--driver-memory 1g})
+uruchamiane nocą lub na żądanie (bez nakładania się wielu JVM Sparka na VM):
+\begin{itemize}
+  \item \textbf{Silver:} deduplikacja i~agregacja pozycji do 1/min/statek z~przypisaniem najbliższego
+        z~8 punktów pogodowych dla danej godziny; ustandaryzowane \texttt{port\_calls} (1 wiersz
+        na nabrzeże, obliczone \texttt{delay\_min = ATA - ETA}); \texttt{weather\_hourly};
+        najnowszy stan statków \texttt{dim\_vessel}.
+  \item \textbf{Gold (zakres podstawowy, Tab.~\ref{tab:uc}):} UC1, UC2, UC4 (na siatce
+        \texttt{ROUND(lat, 1), ROUND(lon, 1)} -- bez natywnych zależności biblioteki H3),
+        D1 (\texttt{LAG(ts)} z~progiem $>2$\,h w~Zatoce Fińskiej) oraz \texttt{shadow\_fleet\_profile}
+        (złączenie D1 z~OpenSanctions R1 po IMO/MMSI).
+\end{itemize}
+
+\begin{table}[H]
+\centering
+\footnotesize
+\caption{Widoki analityczne w~zakresie podstawowym oraz rozszerzenia opcjonalne}
+\label{tab:uc}
+\begin{tabularx}{\textwidth}{@{}l L{4.0cm} L{1.7cm} Y@{}}
+\toprule
+ID & Widok / tabela & Źródła & Wynik \\
+\midrule
+UC1 & \texttt{gold.arrival\_delay\_weather} & S2, W1 & opóźnienie ATA$-$ETA wg przedziałów wiatru, porywów, opadów, widzialności i~fali (port, typ statku) \\
+UC2 & \texttt{gold.speed\_vs\_weather} & S1, W1 & spadek prędkości SOG względem mediany statku w~podziale na wiatr, falę i~typ jednostki \\
+UC4 & \texttt{gold.traffic\_storm} & S1, W1 & liczba aktywnych statków w~komórkach $0{,}1^\circ \times 0{,}1^\circ$: sztorm vs spokój \\
+UC5 & HBase \texttt{vessel\_state}, \texttt{weather\_now} & S1, W1 & na żywo: pozycja statku, pogoda i~flaga ekspozycji na sztorm \\
+D1 & \texttt{gold.dark\_events}, \texttt{shadow\_fleet\_profile} & S1, R1 & przerwy AIS $>2$\,h na Zatoce Fińskiej oraz zestawienie statystyczne dla listy sankcyjnej vs reszty \\
+\midrule
+\emph{Opcj.} & D2 (\texttt{sts\_events}), UC3 (\texttt{anchorage\_wait}) & S1, R1, W1 & spotkania wolnych jednostek na otwartym morzu oraz czas na kotwicy (\texttt{navStat = 1}) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{Udostępnianie wyników.}
+Skrypt \nolinkurl{src/serving/load_batch_views.py} ładuje widoki \emph{gold} do tabel HBase
+(\texttt{port\_delay\_daily}, \texttt{events}) przez HappyBase. Lekki dashboard Streamlit
+(\nolinkurl{src/dashboard/app.py}) odczytuje stan bieżący z~HBase (z~trybem podglądu lokalnych
+plików Parquet do prezentacji offline), a~analizy i~wykresy powstają w~Jupyter / Beeline.
+
+% ------------------------------------------------------------
+\subsection{Środowisko, ograniczenia i~ryzyka}
+\label{sec:srodowisko}
+
+\paragraph{Środowisko i~organizacja pracy z~VM.}
+Środowiskiem uruchomieniowym jest maszyna wirtualna kursu (Ubuntu 24.04 x86\_64, 4 vCPU,
+11\,GiB RAM z~ok.\ 6{,}4\,GiB wolnego po starcie usług, dysk 25\,GB z~ok.\ 13\,GB wolnego;
+Hadoop 3.4.1, Hive 4.1.0, HBase 2.6.7, Kafka 3.9.2, NiFi 1.28.0, Spark 3.5.6, Python 3.12).
+Obraz OVA wymaga architektury x86\_64, 12\,GB RAM i~70\,GB dysku, co uniemożliwia uruchomienie
+go na laptopie z~Apple Silicon (8\,GB RAM). Dlatego przyjęto model pracy:
+\textbf{Mateusz} utrzymuje środowisko VM w~ciągu tygodnia (usługi, NiFi, Hive, ciągłe zbieranie
+danych), natomiast \textbf{Maksim} rozwija i~testuje kod PySpark/Python lokalnie
+(\texttt{local[*]}, \texttt{pytest} na realnych próbkach danych w~\texttt{tests/fixtures/}),
+a~w~weekendy wdraża i~weryfikuje integrację na VM.
+
+\paragraph{Kontrola pojemności i~pamięci.}
+Wszystkie zadania Spark uruchamiane są z~limitem pamięci sterownika (\texttt{--driver-memory 1g})
+i~nie nakładają się czasowo. Repozytoria NiFi mają ustawione limity rozmiaru, Kafka stosuje
+kompresję \texttt{zstd} i~\texttt{retention.bytes}, a~skrypt kontrolny ostrzega przy 80\%
+zajętości dysku.
+
+\paragraph{Testy funkcjonalne i~ryzyka.}
+Każdy komponent posiada udokumentowany test funkcjonalny (cel, kroki, oczekiwany wynik,
+zrzut ekranu/log w~\texttt{docs/FUNCTIONAL\_TESTS.md}). Główne ryzyka (przerwy pracy VM,
+limity API, fałszywe alarmy D1, zajętość dysku) są ograniczone odpowiednio przez: wielomiesięczny
+backfill S2+W1, redukcję siatki pogodowej do 8 punktów, ograniczenie D1 do gęsto pokrytej Zatoki
+Fińskiej oraz rygorystyczną retencję z~Tab.~\ref{tab:retencja}.

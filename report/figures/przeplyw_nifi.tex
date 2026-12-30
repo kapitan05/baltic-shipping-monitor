@@ -1,0 +1,26 @@
+% NiFi process group ingest-ais (stateless QueryRecord filter)
+\begin{tikzpicture}[
+  font=\footnotesize,
+  p/.style={draw, rounded corners=2pt, fill=ingc, align=center, minimum height=1.05cm, text width=2.55cm, inner sep=2pt},
+  e/.style={draw, rounded corners=2pt, fill=spdc, align=center, minimum height=0.9cm, text width=2.55cm, inner sep=2pt},
+  arr/.style={-{Stealth[length=2mm]}, thick, draw=black!70},
+  lbl/.style={font=\scriptsize\itshape, text=black!65}
+]
+\node[p] (g) at (0,0)   {GenerateFlow-\\File\\\scriptsize zegar 60\,s};
+\node[p] (h) at (3.1,0) {InvokeHTTP\\\scriptsize /ais/v1/locations};
+\node[p] (j) at (6.2,0) {JoltTransform-\\JSON\\\scriptsize GeoJSON $\rightarrow$ rekordy};
+\node[p] (q) at (9.3,0) {QueryRecord\\\scriptsize bbox + świeżość};
+\node[p] (u) at (12.4,0){UpdateRecord\\\scriptsize source, ingest\_ts};
+\node[p] (k) at (15.5,0){PublishKafka-\\Record\_2\_6\\\scriptsize ais.position.v1};
+\node[e] (r) at (3.1,-2.0) {RetryFlowFile\\\scriptsize 3 próby, kara 30\,s};
+\node[e] (d) at (12.4,-2.0) {PutHDFS\\\scriptsize /lake/deadletter/ais};
+\draw[arr] (g) -- (h);
+\draw[arr] (h) -- node[lbl,above]{200} (j);
+\draw[arr] (j) -- (q);
+\draw[arr] (q) -- node[lbl,above]{valid} (u);
+\draw[arr] (u) -- (k);
+\draw[arr] (h.south) -- node[lbl,right]{4xx/5xx, błąd} (r.north);
+\draw[arr] (r.west) -| node[lbl,pos=0.75,left]{retry} ($(g.east)!0.5!(h.west)$);
+\draw[arr] (r.east) -- node[lbl,above]{retries exceeded} (d.west);
+\draw[arr] (k.south) |- node[lbl,pos=0.25,right]{failure} (d.east);
+\end{tikzpicture}

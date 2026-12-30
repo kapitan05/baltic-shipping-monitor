@@ -1,0 +1,76 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[polish]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{longtable}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{listings}
+\usepackage{float}
+\usepackage{caption}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,calc,shapes.geometric}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{srcc}{HTML}{E8EEF7}
+\definecolor{ingc}{HTML}{FFF1DB}
+\definecolor{kafc}{HTML}{E3F2E1}
+\definecolor{spdc}{HTML}{FDE5E1}
+\definecolor{batc}{HTML}{E1ECFB}
+\definecolor{srvc}{HTML}{EDE4F7}
+\definecolor{codebg}{HTML}{F5F6F8}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{gray!40},
+  breaklines=true, columns=fullflexible,
+  showstringspaces=false, inputencoding=utf8,
+  literate={ą}{{\k{a}}}1 {ę}{{\k{e}}}1 {ó}{{\'o}}1 {ś}{{\'s}}1 {ł}{{\l{}}}1
+           {ż}{{\.z}}1 {ź}{{\'z}}1 {ć}{{\'c}}1 {ń}{{\'n}}1 {Ł}{{\L{}}}1
+}
+
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\title{\textbf{Projekt -- konspekt (rewizja architektoniczna)}\\[4pt]
+\Large Baltic Weather \& Shipping Monitor\\[2pt]
+\large Wpływ pogody na ruch statków i wykrywanie anomalii AIS\\
+na Zatoce Fińskiej}
+\author{Maksim Razantsau \and Mateusz Jamroż}
+\date{Grudzień 2026}
+
+\begin{document}
+\maketitle
+\begin{abstract}
+\noindent
+Projekt buduje system Big Data, który w~sposób ciągły zbiera pozycje statków (AIS), oficjalne
+zawinięcia do portów, dane pogodowe i~listy sankcyjne dla Zatoki Fińskiej, a~następnie
+w~architekturze Lambda (Apache NiFi, Kafka, Spark, HDFS/Hive, HBase) odpowiada na dwa rodzaje
+pytań: \emph{jak pogoda (wiatr, porywy, opady, śnieg, widzialność, fale) wpływa na opóźnienia,
+prędkość i~natężenie ruchu statków} oraz \emph{jak często dochodzi do wyłączania transponderów
+AIS (going dark) w~powiązaniu z~listami sankcyjnymi}. Niniejsza rewizja uwzględnia ponowną
+weryfikację źródeł z~30.12.2026 (Dodatek~\ref{app:weryfikacja}), poprawki techniczne przepływów
+i~ograniczeń sprzętowych maszyny wirtualnej oraz zaktualizowany podział pracy i~harmonogram
+wdrożenia przyrostowego.
+\end{abstract}
+
+\tableofcontents
+\newpage
+
+\input{sections/01_cel}
+\input{sections/02_dane}
+\input{sections/03_architektura}
+\input{sections/04_podzial}
+\input{sections/05_harmonogram}
+
+\appendix
+\input{sections/A_weryfikacja}
+
+\end{document}
