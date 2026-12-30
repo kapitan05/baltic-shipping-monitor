@@ -1,0 +1,38 @@
+# Python & virtualenvs
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & local overrides
+.env
+.env.*
+!.env.example
+
+# Local data & Spark outputs
+data/
+warehouse/
+spark-warehouse/
+metastore_db/
+derby.log
+*.parquet
+!tests/fixtures/**/*.parquet
+
+# LaTeX intermediate files
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.fls
+report/*.fdb_latexmk
+report/*.synctex.gz
+
+# OS / IDE
+.DS_Store
+.idea/
+.vscode/
