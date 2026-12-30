@@ -215,15 +215,15 @@ def vessel_track_key(mmsi: int | str, ts_ms: int) -> str:
     return f"{reverse_mmsi(mmsi)}#{inv_ts:013d}"
 
 
-def port_delay_key(locode: str, dt: str) -> str:
+def port_delay_key(locode: str, dt: object) -> str:
     """Row key `LOCODE#YYYYMMDD` for daily port delay views."""
-    compact_dt = dt.replace("-", "")
+    compact_dt = str(dt).replace("-", "")
     return f"{locode.strip().upper()}#{compact_dt}"
 
 
-def event_key(event_type: str, dt: str, mmsi: int | str) -> str:
+def event_key(event_type: str, dt: object, mmsi: int | str) -> str:
     """Row key `TYPE#YYYYMMDD#MMSI` for anomaly events (e.g. D1_DARK)."""
-    compact_dt = dt.replace("-", "")
+    compact_dt = str(dt).replace("-", "")
     return f"{event_type.strip().upper()}#{compact_dt}#{str(mmsi).strip().zfill(9)}"
 
 
