@@ -1,0 +1,70 @@
+\section{Cel projektu i potencjalne korzyści z wdrożenia}
+\label{sec:cel}
+
+\paragraph{Cel.}
+Celem projektu jest stworzenie kompletnego systemu Big Data do analizy ruchu statków na Morzu
+Bałtyckim w~kontekście warunków pogodowych oraz do wykrywania nietypowych zachowań jednostek.
+System łączy strumień pozycji statków (AIS) z~oficjalnymi danymi o~zawinięciach do portów,
+danymi meteorologicznymi i~morskimi (wiatr, porywy, opady deszczu i~śniegu, widzialność, fale)
+oraz listą jednostek objętych sankcjami. Zakres podstawowy obejmuje Zatokę Fińską (porty
+Helsinki, Kotka, Hamina, Sköldvik/Porvoo -- jedną z~najbardziej ruchliwych tras Bałtyku).
+Zatoka Gdańska (źródło WebSocket \texttt{aisstream.io}, S4) oraz nawigacja zimowa (S3) zostały
+przeniesione do rozszerzeń opcjonalnych po wykryciu niedostępności DNS serwisu S4 w~dniu
+30.12.2026.
+
+\paragraph{Pytania badawcze -- zakres podstawowy (pogoda).}
+\begin{itemize}
+  \item[\textbf{UC1}] \textbf{Opóźnienia w~portach:} czy i~o~ile statki przypływają do portów
+        z~opóźnieniem (rzeczywisty czas przybycia ATA minus planowany ETA) przy silnym wietrze,
+        porywach, opadach deszczu i~śniegu, ograniczonej widzialności i~wysokiej fali?
+        Analiza oparta na wielomiesięcznej historii S2 i~archiwum W1 działa niezależnie od
+        czasu ciągłej pracy VM.
+  \item[\textbf{UC2}] \textbf{Spadek prędkości:} jak bardzo statki zwalniają (prędkość nad dnem,
+        SOG) w~zależności od wiatru i~wysokości fali, w~podziale na typ statku (towarowe,
+        tankowce, pasażerskie)?
+  \item[\textbf{UC4}] \textbf{Natężenie ruchu podczas sztormów:} jak zmienia się liczba aktywnych
+        statków w~komórkach siatki geograficznej ($0{,}1^\circ \times 0{,}1^\circ$) podczas
+        sztormów w~porównaniu z~warunkami spokojnymi?
+  \item[\textbf{UC5}] \textbf{Ekspozycja na sztorm na żywo (speed + serving layer):} które statki
+        znajdują się aktualnie w~strefach silnych porywów ($>20$\,m/s) lub wysokiej fali
+        ($>3$\,m), udostępniane w~HBase z~odczytem poniżej sekundy?
+\end{itemize}
+
+\paragraph{Pytania badawcze -- zakres podstawowy (anomalie).}
+\begin{itemize}
+  \item[\textbf{D1}] \textbf{Wyłączanie AIS} (\emph{going dark}): przerwy w~nadawaniu pozycji
+        dłuższe niż 2\,h w~obszarze Zatoki Fińskiej o~dobrym pokryciu odbiorników, wraz
+        z~\textbf{profilem floty cieni} (porównanie częstości zdarzeń D1 dla jednostek
+        z~listy OpenSanctions R1 i~pozostałych).
+\end{itemize}
+
+\paragraph{Zakres rozszerzony (opcjonalny) i~uzasadnienie redukcji zakresu.}
+Po przeglądzie technicznym pierwotnego konspektu wprowadzono świadomą priorytetyzację na rzecz
+niezawodnego, działającego przepływu end-to-end w~granicach zasobów pojedynczej VM:
+\begin{itemize}
+  \item \textbf{Rozszerzenia opcjonalne (jeśli wystarczy czasu po zamknięciu rdzenia):}
+        \textbf{D2} (spotkania statek--statek, STS, w~siatce geograficznej dla jednostek
+        wolno płynących) oraz \textbf{UC3} (czas oczekiwania na kotwicowisku na podstawie
+        \texttt{navStat = 1} dla Zatoki Fińskiej).
+  \item \textbf{Wyłączone z~zakresu podstawowego:} \textbf{D3} (korelacja zakłóceń GNSS) oraz
+        \textbf{D4} (zbliżenia CPA/TCPA). Przy odpytywaniu AIS co 60\,s interpolacja trajektorii
+        każdej pary statków ($O(N^2)$) generuje wysoki odsetek fałszywych alarmów i~nadmierne
+        obciążenie pamięciowe VM bez dodatkowej wartości dla weryfikacji architektury Big Data.
+\end{itemize}
+Wszystkie analizy anomalii mają charakter wyłącznie statystyczny i~nie formułują oskarżeń wobec
+konkretnych jednostek.
+
+\paragraph{Potencjalne korzyści.}
+\begin{itemize}
+  \item \textbf{Porty i~logistyka:} ilościowa ocena wpływu pogody na opóźnienia ATA$-$ETA
+        umożliwiająca lepsze planowanie nabrzeży i~pilotażu.
+  \item \textbf{Armatorzy:} charakterystyka spadku prędkości (SOG) poszczególnych typów jednostek
+        w~trudnych warunkach wiatrowo-falowych.
+  \item \textbf{Bezpieczeństwo morskie:} bieżący widok ekspozycji statków na sztormy oraz
+        statystyczne monitorowanie przerw w~nadawaniu AIS w~obszarze strategicznej infrastruktury
+        podmorskiej Zatoki Fińskiej.
+  \item \textbf{Dydaktyka:} kompletny, powtarzalny system w~architekturze Lambda obejmujący
+        wszystkie komponenty wymagane do oceny maksymalnej (Apache NiFi z~transformacją
+        i~konwersją formatów, Apache Kafka, HDFS/Hive \emph{batch layer}, Apache Spark
+        streaming i~batch, Apache HBase \emph{serving layer}).
+\end{itemize}

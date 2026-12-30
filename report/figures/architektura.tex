@@ -1,0 +1,70 @@
+% Lambda architecture diagram (revised core scope)
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw, rounded corners=3pt, align=center, minimum width=2.7cm, minimum height=0.95cm, inner sep=3pt},
+  src/.style={box, fill=srcc},
+  ing/.style={box, fill=ingc},
+  kaf/.style={box, fill=kafc},
+  spd/.style={box, fill=spdc},
+  bat/.style={box, fill=batc},
+  srv/.style={box, fill=srvc},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, draw=black!70},
+  lbl/.style={font=\scriptsize\itshape, text=black!70, fill=white, inner sep=1pt},
+  layer/.style={draw=black!45, dashed, rounded corners=6pt, inner sep=7pt}
+]
+% --- sources
+\node[src] (s1) at (0, 4.4) {\textbf{S1} Digitraffic AIS\\pozycje, dane statków};
+\node[src] (s2) at (0, 3.0) {\textbf{S2} Digitraffic\\zawinięcia do portów};
+\node[src] (w1) at (0, 1.6) {\textbf{W1} Open-Meteo\\8 pkt.: pogoda, fale};
+\node[src] (r1) at (0, 0.2) {\textbf{R1} OpenSanctions\\statki z~sankcjami};
+
+% --- ingestion
+\node[ing, minimum height=4.8cm, minimum width=2.9cm] (nifi) at (4.2, 2.5)
+  {\textbf{Apache NiFi 1.28}\\[3pt]InvokeHTTP\\JoltTransformJSON\\QueryRecord\\UpdateRecord\\PublishKafkaRecord\\PutHDFS\\[3pt]\scriptsize co 60\,s / 1\,h / 24\,h};
+\node[ing] (bf) at (4.2,-1.2) {\textbf{Backfill (Python)}\\historia S2 + W1 $\rightarrow$ Parquet};
+
+% --- kafka
+\node[kaf, minimum height=5.2cm, minimum width=3.0cm] (kafka) at (8.3, 2.5)
+  {\textbf{Apache Kafka 3.9}\\[3pt]\scriptsize ais.position.v1\\\scriptsize ais.vessel.v1\\\scriptsize port.calls.v1\\\scriptsize weather.hourly.v1\\\scriptsize dlq.ingest.v1\\[3pt]\scriptsize bufor 24--48\,h, zstd};
+
+% --- speed layer
+\node[spd, minimum width=3.1cm] (stream) at (12.6, 4.3) {\textbf{Spark Structured}\\\textbf{Streaming (60\,s)}\\\scriptsize normalizacja, deduplikacja,\\\scriptsize ekspozycja na sztorm (UC5)};
+
+% --- batch layer
+\node[bat, minimum width=3.1cm] (bronze) at (12.6, 1.6) {\textbf{HDFS -- bronze}\\\scriptsize surowe dane (Parquet), 14\,d};
+\node[bat, minimum width=3.1cm] (sbatch) at (12.6,-0.9) {\textbf{Spark 3.5 (batch)}\\\scriptsize silver, UC1, UC2, UC4,\\\scriptsize D1 + shadow\_fleet};
+\node[bat, minimum width=3.1cm] (hive) at (17.0,-0.9) {\textbf{Hive 4.1 (EXTERNAL)}\\\scriptsize silver: positions, port\_calls,\\\scriptsize weather\_hourly, dim\_vessel\\\scriptsize gold: widoki analityczne};
+
+% --- serving layer
+\node[srv, minimum width=3.1cm, minimum height=1.9cm] (hbase) at (17.0, 3.4) {\textbf{Apache HBase 2.6}\\\scriptsize vessel\_state, vessel\_track\\\scriptsize weather\_now, events\\\scriptsize port\_delay\_daily};
+\node[srv, minimum width=2.6cm] (dash) at (20.9, 3.4) {\textbf{Dashboard}\\\scriptsize Streamlit + mapa};
+\node[srv, minimum width=2.6cm] (sql) at (20.9,-0.9) {\textbf{Analizy}\\\scriptsize Beeline / Jupyter};
+
+% --- arrows: sources -> ingestion
+\foreach \s in {s1,s2,w1,r1} \draw[arr] (\s.east) -- (\s.east -| nifi.west);
+\draw[arr, dashed] (s2.west) -- ++(-0.55,0) |- ([yshift=0.15cm]bf.west);
+\draw[arr, dashed] (w1.west) -- ++(-0.35,0) |- ([yshift=-0.15cm]bf.west);
+% ingestion -> kafka / bronze
+\draw[arr] (nifi.east |- 3.2,3.2) -- node[lbl,above]{rekordy JSON} (kafka.west |- 3.2,3.2);
+\draw[arr, dashed] (nifi.north) -- ++(0,0.5) -| node[lbl, pos=0.25, above]{R1 Parquet $\rightarrow$ PutHDFS} (10.45,1.8) -- ([yshift=0.2cm]bronze.west);
+\draw[arr, dashed] (bf.east) -| node[lbl, pos=0.3, below]{historia S2/W1 (Parquet)} (10.45,1.3) -- ([yshift=-0.25cm]bronze.west);
+% kafka -> speed / bronze
+\draw[arr] (kafka.east |- stream) -- (stream.west);
+\draw[arr] (stream) -- node[lbl,right]{zapis surowych} (bronze);
+\draw[arr] (bronze) -- (sbatch);
+\draw[arr] (sbatch.east) -- node[lbl,above]{Parquet} (hive.west);
+% streaming -> hbase
+\draw[arr] (stream.east) -- node[lbl,above]{stan bieżący} (stream.east -| hbase.west);
+% batch views -> hbase
+\draw[arr] (hive.north) -- node[lbl,right]{HappyBase} (hbase.south);
+% serving
+\draw[arr] (hbase) -- (dash);
+\draw[arr] (hive) -- (sql);
+
+% --- layer frames
+\begin{scope}[on background layer]
+  \node[layer, fit=(stream), label={[font=\scriptsize\bfseries, text=black!60]above:Speed layer}] {};
+  \node[layer, fit=(bronze)(sbatch)(hive), label={[font=\scriptsize\bfseries, text=black!60]below:Batch layer}] {};
+  \node[layer, fit=(hbase)(dash), label={[font=\scriptsize\bfseries, text=black!60]above:Serving layer}] {};
+\end{scope}
+\end{tikzpicture}

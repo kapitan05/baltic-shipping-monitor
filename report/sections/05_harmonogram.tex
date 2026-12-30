@@ -1,0 +1,24 @@
+\section{Harmonogram i~kolejność wdrożenia}
+\label{sec:harmonogram}
+
+Wdrożenie prowadzone jest metodą \textbf{przekrojów pionowych} (\emph{vertical slices}):
+najpierw uruchamiany jest pełny przepływ danych przez wszystkie pięć wymaganych technologii
+na minimalnym zestawie źródeł (S1 + R1), a~dopiero potem dokładane są pozostałe źródła,
+backfill historyczny, widoki \emph{gold} i~warstwa prezentacji.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Plan realizacji w~podziale na fazy}
+\label{tab:harmonogram}
+\begin{tabularx}{\textwidth}{@{}L{1.7cm} Y L{3.6cm}@{}}
+\toprule
+Faza & Zakres prac & Kamień milowy \\
+\midrule
+Faza 0 & Repozytorium GitHub, kontrakty \texttt{schemas/}, \texttt{infra/setup.sh}, \texttt{sql/hive\_tables.hql}, \texttt{scripts/deploy\_nifi.py}, \texttt{scripts/backfill\_history.py}, próbki \texttt{tests/fixtures/} & Gotowy szkielet kodu i~kontrakty między członkami zespołu \\
+Faza 1 & Start VM i~\texttt{setup.sh}, przepływy NiFi S1 i~R1 (24/7), Spark Structured Streaming $\rightarrow$ HDFS \emph{bronze} + HBase \texttt{vessel\_state}/\texttt{vessel\_track} & \textbf{Dane płyną end-to-end} przez NiFi, Kafkę, Spark, HDFS i~HBase \\
+Faza 2 & Przepływy NiFi W1 (8 pkt.) i~S2, backfill 3--6 mies.\ historii, Hive \texttt{EXTERNAL TABLE}, Spark Batch (\emph{silver}, UC1, UC2, UC4, D1, \texttt{shadow\_fleet}), loader HBase & Wszystkie warstwy (\emph{bronze}, \emph{silver}, \emph{gold}, HBase) zasilone realnymi danymi \\
+Faza 3 & Dashboard Streamlit, wykresy Jupyter/Beeline, opcjonalnie D2/UC3, pełne testy funkcjonalne ze zrzutami ekranu, raport końcowy i~prezentacja & Oddanie i~prezentacja finalnego projektu \\
+\bottomrule
+\end{tabularx}
+\end{table}

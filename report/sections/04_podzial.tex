@@ -1,0 +1,49 @@
+\section{Podział pracy}
+\label{sec:podzial}
+
+Podział prac został zoptymalizowany pod kątem dostępu do maszyny wirtualnej (Mateusz ma stały
+dostęp do VM w~ciągu tygodnia; Maksim rozwija kod i~testy jednostkowe lokalnie w~ciągu tygodnia
+oraz integruje rozwiązania na VM w~weekendy). Oba nurty łączą wspólnie ustalone kontrakty
+danych w~katalogu \texttt{schemas/} (schematy JSON dla Kafki, Parquet dla \emph{bronze/silver/gold}
+oraz klucze wierszy HBase), dzięki czemu prace biegną równolegle bez wzajemnego blokowania.
+
+\setlength{\LTleft}{0pt}\setlength{\LTright}{\fill}
+\begin{longtable}{@{}>{\raggedright\arraybackslash}p{0.7cm} >{\raggedright\arraybackslash}p{9.4cm} >{\raggedright\arraybackslash}p{3.1cm} >{\raggedright\arraybackslash}p{1.3cm}@{}}
+\caption{Zaktualizowany podział zadań w~zespole}\label{tab:podzial}\\
+\toprule
+Nr & Zadanie & Odpowiedzialny & Faza \\
+\midrule
+\endfirsthead
+\toprule
+Nr & Zadanie & Odpowiedzialny & Faza \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{4}{@{}l}{\textit{Faza 0 -- Kontrakty, repozytorium i~przygotowanie}}\\
+1 & Repozytorium GitHub, struktura projektu, \texttt{pyproject.toml}, \texttt{.gitignore}, kontrakty danych (\texttt{schemas/}) & M.~Razantsau & Faza 0 \\
+2 & Aktualizacja konspektu (rewizja architektoniczna, weryfikacja źródeł 30.12.2026) & M.~Razantsau & Faza 0 \\
+3 & Skrypty infrastrukturalne: \texttt{infra/setup.sh} (Kafka, HDFS, HBase, kontrola dysku) oraz szablon \texttt{sql/hive\_tables.hql} & M.~Razantsau & Faza 0 \\
+4 & Skrypt automatyzacji NiFi (\texttt{scripts/deploy\_nifi.py}, specyfikacje Jolt i~SQL) & M.~Razantsau & Faza 0 \\
+5 & Pobranie realnych próbek S1/S2/W1/R1 do \texttt{tests/fixtures/} oraz skrypt backfillu \texttt{scripts/backfill\_history.py} & M.~Razantsau & Faza 0 \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Faza 1 -- Pionowy przekrój end-to-end (dane płyną na żywo)}}\\
+6 & Uruchomienie i~weryfikacja VM (\texttt{bigdata-start}, HBase Thrift \texttt{:9090}, limity repozytoriów NiFi), wykonanie \texttt{infra/setup.sh} & M.~Jamroż & Faza 1 \\
+7 & Wdrożenie, weryfikacja i~uruchomienie przepływów NiFi \texttt{ingest-ais} (S1) i~\texttt{load-reference} (R1) na VM; zbieranie danych 24/7 & M.~Jamroż & Faza 1 \\
+8 & Implementacja i~testy lokalne aplikacji Spark Structured Streaming (\texttt{src/streaming/ais\_speed\_layer.py}) oraz klienta HBase (\texttt{src/serving/hbase\_client.py}) & M.~Razantsau & Faza 1 \\
+9 & Wdrożenie \emph{speed layer} na VM (weekend): weryfikacja \texttt{NiFi $\rightarrow$ Kafka $\rightarrow$ Spark $\rightarrow$ HDFS bronze + HBase} & M.~Razantsau & Faza 1 \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Faza 2 -- Pełne pozyskiwanie, backfill i~warstwa wsadowa}}\\
+10 & Wdrożenie i~weryfikacja przepływów NiFi \texttt{ingest-weather} (W1, 8 punktów) i~\texttt{ingest-portcalls} (S2); eksport finalnych plików \texttt{nifi/*.json} & M.~Jamroż & Faza 2 \\
+11 & Uruchomienie \texttt{scripts/backfill\_history.py} na VM (3--6 mies.\ historii S2 + W1 do HDFS) oraz weryfikacja tabel zewnętrznych Hive w~\texttt{beeline} & M.~Jamroż & Faza 2 \\
+12 & Implementacja i~testy lokalne warstwy wsadowej PySpark: \emph{silver} (\texttt{silver\_etl.py}) oraz \emph{gold} (\texttt{UC2}, \texttt{UC4}, \texttt{D1}, \texttt{shadow\_fleet\_profile}) & M.~Razantsau & Faza 2 \\
+13 & Analiza i~weryfikacja \textbf{UC1} (\texttt{arrival\_delay\_weather}) w~Spark/Hive SQL (\texttt{beeline}) na danych historycznych S2 + W1 & M.~Jamroż & Faza 2 \\
+14 & Loader widoków wsadowych do HBase (\texttt{src/serving/load\_batch\_views.py}: \texttt{port\_delay\_daily}, \texttt{events}) i~uruchomienie całości na VM (weekend) & M.~Razantsau & Faza 2 \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Faza 3 -- Wizualizacja, testy funkcjonalne i~raport końcowy}}\\
+15 & Dashboard Streamlit (\texttt{src/dashboard/app.py}) czytający HBase oraz widoki \emph{gold} & M.~Razantsau & Faza 3 \\
+16 & Notebook analityczny (Jupyter) z~wykresami UC1, UC2, UC4, D1 i~zapytaniami ad~hoc w~Beeline & M.~Jamroż & Faza 3 \\
+17 & Testy funkcjonalne (dowody: screenshoty, logi): NiFi, Kafka, HDFS, Hive & M.~Jamroż & Faza 3 \\
+18 & Testy funkcjonalne (dowody: screenshoty, logi): Spark Streaming, Spark Batch, HBase, E2E & M.~Razantsau & Faza 3 \\
+19 & Raport końcowy i~prezentacja (architektura/kod: M.~Razantsau; dane/analizy/wnioski: M.~Jamroż) & M.~Razantsau, M.~Jamroż & Faza 3 \\
+\end{longtable}

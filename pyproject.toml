@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "baltic-shipping-monitor"
+version = "0.1.0"
+description = "Baltic Weather & Shipping Monitor — Big Data Lambda pipeline for Gulf of Finland AIS, port calls, weather, and maritime sanctions."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pandas>=2.2.0",
+    "plotly>=5.24.0",
+    "pyarrow>=17.0.0",
+    "pydantic>=2.9.0",
+    "requests>=2.32.0",
+    "streamlit>=1.40.0",
+]
+
+[project.optional-dependencies]
+spark = [
+    "pyspark==3.5.6",
+]
+vm = [
+    "happybase>=1.3.0",
+]
+dev = [
+    "pytest>=8.3.0",
+    "ruff>=0.8.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/baltic_monitor"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
